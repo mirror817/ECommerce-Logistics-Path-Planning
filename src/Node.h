@@ -17,17 +17,24 @@ enum NodeType
 class Node
 {
 public:
-    int id;        // 节点编号
-    string name;   // 名称
-    NodeType type; // 类型
+    int id;
+    string name;
+    NodeType type;
 
-    Edge* firstEdge; // 指向这个节点的第一条道路
+    double x; // 节点横坐标
+    double y; // 节点纵坐标
 
-    Node(int i, string n, NodeType t)
+    Edge* firstEdge;
+
+    Node(int i, string n, NodeType t, double px = 0, double py = 0)
     {
         id = i;
         name = n;
         type = t;
+
+        x = px;
+        y = py;
+
         firstEdge = nullptr;
     }
 };

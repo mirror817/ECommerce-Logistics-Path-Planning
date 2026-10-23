@@ -3,6 +3,8 @@
 
 #include "Edge.h"
 #include "Node.h"
+#include "Order.h"
+#include "Vehicle.h"
 
 class Graph
 {
@@ -11,16 +13,36 @@ private:
     int nodeCount; // 当前节点数量
     int capacity;  // 最大容量
 
+    Order** orders;    // 订单指针数组
+    int orderCount;    // 当前订单数量
+    int orderCapacity; // 订单数组容量
+
+    Vehicle vehicle; // 配送车辆
+
 public:
     Graph(int maxSize = 100);
     ~Graph();
 
-    void addNode(int id, string name, NodeType type);
+    void addNode(int id, string name, NodeType type, double x = 0, double y = 0);
     void addEdge(int from, int to, double time, double distance, double cost);
     void deleteEdge(int from, int to);
     void deleteNode(int id);
     void displayNodes();
     void displayMatrix();
+    void dijkstra(int startId, int endId, int weightType);
+
+    bool loadFromFile(const string& filename);
+
+    void setVehicle(double capacity);
+    void addOrder(int id, int destinationId, double quantity, double earliestTime,
+                  double latestTime, bool urgent);
+    void displayOrders();
+
+    void planDelivery(int warehouseId, int weightType);
+
+    bool checkVehicleCapacity();
+
+    void planRoundTrip(int warehouseId, int destinationId, int weightType);
 };
 
 #endif
