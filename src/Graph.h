@@ -23,14 +23,18 @@ public:
     Graph(int maxSize = 100);
     ~Graph();
 
+    // 节点与道路管理
     void addNode(int id, string name, NodeType type, double x = 0, double y = 0);
     void addEdge(int from, int to, double time, double distance, double cost);
     void deleteEdge(int from, int to);
     void deleteNode(int id);
+
+    // 网络展示与路径规划
     void displayNodes();
     void displayMatrix();
     void dijkstra(int startId, int endId, int weightType);
 
+    // 数据与配送业务管理
     bool loadFromFile(const string& filename);
 
     void setVehicle(double capacity);

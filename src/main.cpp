@@ -48,10 +48,6 @@ int main()
     graph.displayOrders();
 
     cout << "\n===== Batch Delivery Planning =====" << endl;
-    graph.planDelivery(1, 1);
-    graph.planDelivery(1, 2);
-
-    graph.planRoundTrip(1, 6, 1);
 
     return 0;
 }

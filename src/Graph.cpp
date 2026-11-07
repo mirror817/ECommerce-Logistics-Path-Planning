@@ -72,6 +72,7 @@ void Graph::addNode(int id, string name, NodeType type, double x, double y) // �
 
     nodes[nodeCount] = new Node(id, name, type, x, y); // 创建新节点
     nodeCount++;
+    cout << "Node added successfully!" << endl;
 }
 
 void Graph::displayNodes() // 显示所有节点
@@ -170,6 +171,7 @@ void Graph::addEdge(int from, int to, double time, double distance, double cost)
     // 插入邻接表头部
     newEdge->next = fromNode->firstEdge; // 新边指向当前节点的第一个边
     fromNode->firstEdge = newEdge;       // 第一个边指向新边
+    cout << "Edge from " << from << " to " << to << " added successfully!" << endl;
 }
 
 void Graph::deleteEdge(int from, int to)
@@ -530,9 +532,6 @@ bool Graph::loadFromFile(const string& filename)
         cout << "Failed to read EDGES section!" << endl;
         return false;
     }
-
-    cout << "DEBUG section = [" << section << "]" << endl;
-    cout << "DEBUG count = " << count << endl;
 
     if (section != "EDGES" || count < 0)
     {
