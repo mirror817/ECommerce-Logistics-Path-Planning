@@ -29,7 +29,6 @@ int main()
     graph.dijkstra(1, 6, 2);
 
     cout << "\n===== Vehicle Test =====" << endl;
-    graph.setVehicle(100);
     Vehicle testVehicle(1, 100);
 
     testVehicle.load(20);
@@ -40,14 +39,11 @@ int main()
 
     testVehicle.load(50);
 
-    cout << "\n===== Order Tests =====" << endl;
-    graph.addOrder(1001, 6, 20, 9, 12, false);
-    graph.addOrder(1002, 10, 30, 10, 14, false);
-    graph.addOrder(1003, 15, 10, 8, 10, true);
-
+    cout << "\n===== Configured Orders =====" << endl;
     graph.displayOrders();
 
-    cout << "\n===== Batch Delivery Planning =====" << endl;
+    cout << "\n===== Full Delivery Planning =====" << endl;
+    graph.planFullDelivery(1, 1);
 
     return 0;
 }
