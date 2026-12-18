@@ -40,7 +40,8 @@
                 "${workspaceFolder}\\src\\Graph.cpp",
                 "-o",
                 "${workspaceFolder}\\LogisticsGUI.exe",
-                "-mwindows"
+                "-mwindows",
+                "-lcomctl32"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"

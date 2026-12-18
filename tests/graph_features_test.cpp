@@ -1,5 +1,6 @@
 #include "Graph.h"
 #include "GuiState.h"
+#include "UiLayout.h"
 
 #include <algorithm>
 #include <cassert>
@@ -236,6 +237,239 @@ void testGuiFullDeliveryRouteValidation()
     route = makeCompleteGuiDeliveryRoute();
     route.returnStartIndex = static_cast<int>(route.path.size());
     assert(!GuiState::isCompleteFullDeliveryRoute(route));
+}
+
+void testOrderRouteStatusReflectsScheduleAndDelivery()
+{
+    DeliveryRouteResult route;
+    route.reachable = true;
+    DeliveryOrderTiming timing;
+    timing.orderId = 100;
+    timing.destinationId = 2;
+    route.schedule.push_back(timing);
+
+    Order onRoute(100, 2, 1, 8, 12, false);
+    Order pending(200, 3, 1, 8, 12, false);
+    assert(GuiState::orderRouteStatus(onRoute, route) ==
+           GuiState::OrderRouteStatus::ON_ROUTE);
+    assert(std::string(GuiState::orderRouteStatusText(onRoute, route)) == "On Route");
+    assert(GuiState::orderRouteStatus(pending, route) ==
+           GuiState::OrderRouteStatus::PENDING);
+    assert(std::string(GuiState::orderRouteStatusText(pending, route)) == "Pending");
+
+    onRoute.delivered = true;
+    assert(GuiState::orderRouteStatus(onRoute, route) ==
+           GuiState::OrderRouteStatus::DELIVERED);
+    assert(std::string(GuiState::orderRouteStatusText(onRoute, route)) == "Delivered");
+}
+
+void testRouteHistoryAppendsVersionsWithMetrics()
+{
+    std::vector<GuiState::RouteRevision> history;
+    int nextVersion = 1;
+    DeliveryRouteResult route;
+    route.reachable = true;
+    route.path = {1, 2, 1};
+
+    assert(GuiState::appendRouteRevision(history, nextVersion, "Initial plan", true, 12.0,
+                                         18.0, 15.0, route) == 1);
+    assert(GuiState::appendRouteRevision(history, nextVersion, "Traffic replan failed", false,
+                                         12.0, 18.0, 15.0, route) == 2);
+    assert(history.size() == 2);
+    assert(history[0].version == 1);
+    assert(history[0].success);
+    assert(history[0].trigger == "Initial plan");
+    assert(history[1].version == 2);
+    assert(!history[1].success);
+    assert(nextVersion == 3);
+}
+
+void testRouteDifferenceClassifiesCommonRemovedAndAddedEdges()
+{
+    DeliveryRouteResult before;
+    before.reachable = true;
+    before.path = {1, 2, 3, 4, 2, 1};
+    before.visitOrder = {2, 3, 4};
+
+    DeliveryRouteResult after;
+    after.reachable = true;
+    after.path = {1, 2, 5, 4, 2, 1};
+    after.visitOrder = {3, 2, 5};
+
+    const GuiState::RouteDifference difference =
+        GuiState::buildRouteDifference(before, after);
+    const std::vector<std::pair<int, int>> expectedCommon = {{1, 2}, {4, 2}, {2, 1}};
+    const std::vector<std::pair<int, int>> expectedRemoved = {{2, 3}, {3, 4}};
+    const std::vector<std::pair<int, int>> expectedAdded = {{2, 5}, {5, 4}};
+
+    assert(difference.commonEdges == expectedCommon);
+    assert(difference.removedEdges == expectedRemoved);
+    assert(difference.addedEdges == expectedAdded);
+    assert(difference.stopOrderChanges.size() == 4);
+    assert(difference.stopOrderChanges[0].destinationId == 3);
+    assert(difference.stopOrderChanges[0].beforePosition == 2);
+    assert(difference.stopOrderChanges[0].afterPosition == 1);
+    assert(difference.stopOrderChanges[1].destinationId == 2);
+    assert(difference.stopOrderChanges[1].beforePosition == 1);
+    assert(difference.stopOrderChanges[1].afterPosition == 2);
+    assert(difference.stopOrderChanges[2].destinationId == 5);
+    assert(difference.stopOrderChanges[2].beforePosition == 0);
+    assert(difference.stopOrderChanges[2].afterPosition == 3);
+    assert(difference.stopOrderChanges[3].destinationId == 4);
+    assert(difference.stopOrderChanges[3].beforePosition == 3);
+    assert(difference.stopOrderChanges[3].afterPosition == 0);
+}
+
+void testRouteDifferenceCountsRepeatedDirectedEdges()
+{
+    DeliveryRouteResult before;
+    before.reachable = true;
+    before.path = {1, 2, 1, 2};
+
+    DeliveryRouteResult after;
+    after.reachable = true;
+    after.path = {1, 2, 1};
+
+    const GuiState::RouteDifference difference =
+        GuiState::buildRouteDifference(before, after);
+    assert((difference.commonEdges == std::vector<std::pair<int, int>>{{1, 2}, {2, 1}}));
+    assert((difference.removedEdges == std::vector<std::pair<int, int>>{{1, 2}}));
+    assert(difference.addedEdges.empty());
+}
+
+void testRouteDifferenceSeparatesDirectionsAndRejectsUnreachableRoutes()
+{
+    DeliveryRouteResult before;
+    before.reachable = true;
+    before.path = {1, 2};
+
+    DeliveryRouteResult after;
+    after.reachable = true;
+    after.path = {2, 1};
+
+    GuiState::RouteDifference difference = GuiState::buildRouteDifference(before, after);
+    assert(difference.commonEdges.empty());
+    assert((difference.removedEdges == std::vector<std::pair<int, int>>{{1, 2}}));
+    assert((difference.addedEdges == std::vector<std::pair<int, int>>{{2, 1}}));
+
+    after.reachable = false;
+    difference = GuiState::buildRouteDifference(before, after);
+    assert(difference.commonEdges.empty());
+    assert(difference.removedEdges.empty());
+    assert(difference.addedEdges.empty());
+}
+
+void testRemainingRouteComparisonUsesCurrentExecutionState()
+{
+    DeliveryRouteResult route;
+    route.reachable = true;
+    route.path = {1, 2, 3, 4, 1};
+    route.visitOrder = {2, 3, 4};
+    route.returnStartIndex = 3;
+    route.departureTime = 8.0;
+
+    DeliveryOrderTiming first;
+    first.orderId = 100;
+    first.destinationId = 2;
+    DeliveryOrderTiming second;
+    second.orderId = 200;
+    second.destinationId = 3;
+    DeliveryOrderTiming third;
+    third.orderId = 300;
+    third.destinationId = 4;
+    route.schedule = {first, second, third};
+
+    VehicleExecutionState execution;
+    execution.active = true;
+    execution.currentNodeId = 3;
+    execution.currentPathIndex = 2;
+    execution.nextVisitIndex = 2;
+    execution.currentTime = 9.5;
+
+    const DeliveryRouteResult remaining =
+        GuiState::remainingRouteForComparison(route, execution);
+    assert((remaining.path == std::vector<int>{3, 4, 1}));
+    assert((remaining.visitOrder == std::vector<int>{4}));
+    assert(remaining.returnStartIndex == 1);
+    assert(remaining.departureTime == 9.5);
+    assert(remaining.schedule.size() == 1);
+    assert(remaining.schedule.front().destinationId == 4);
+
+    execution.active = false;
+    const DeliveryRouteResult unchanged =
+        GuiState::remainingRouteForComparison(route, execution);
+    assert(unchanged.path == route.path);
+    assert(unchanged.visitOrder == route.visitOrder);
+    assert(unchanged.schedule.size() == route.schedule.size());
+}
+
+void testUiShellDefaultsKeepContextVisible()
+{
+    const UiLayout::ShellState state;
+    assert(state.activeModule == UiLayout::Module::OVERVIEW);
+    assert(state.inspectorPage == UiLayout::InspectorPage::CONTEXT);
+    assert(state.networkPage == UiLayout::NetworkPage::NODES);
+    assert(state.nodeView == UiLayout::NodeView::LIST);
+    assert(state.roadView == UiLayout::RoadView::LIST);
+    assert(state.orderView == UiLayout::OrderView::LIST);
+    assert(state.dispatchView == UiLayout::DispatchView::PLAN);
+    assert(state.selectedNodeId == 0);
+    assert(state.selectedRoadFrom == 0);
+    assert(state.selectedRoadTo == 0);
+    assert(state.selectedOrderId == 0);
+    assert(state.selectedDispatchStopIndex == 0);
+    assert(state.selectedTrafficRoadFrom == 0);
+    assert(state.selectedTrafficRoadTo == 0);
+    assert(state.logExpanded);
+}
+
+void testUiShellModuleTitles()
+{
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::OVERVIEW)) == "Overview");
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::NETWORK)) == "Network");
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::ROUTING)) == "Routing");
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::ORDERS)) == "Orders");
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::DISPATCH)) == "Dispatch");
+    assert(std::string(UiLayout::moduleTitle(UiLayout::Module::TRAFFIC)) == "Traffic");
+}
+
+void testUiShellLayoutAtSupportedSizes()
+{
+    const UiLayout::LayoutRects large =
+        UiLayout::calculateLayout(1400, 900, true);
+    const UiLayout::LayoutRects compact =
+        UiLayout::calculateLayout(1200, 820, true);
+    const UiLayout::LayoutRects compactCollapsed =
+        UiLayout::calculateLayout(1200, 820, false);
+
+    assert(large.topBar.height == 52);
+    assert(large.navigation.width == 176);
+    assert(large.inspector.width == 340);
+    assert(large.statusBar.height == 28);
+    assert(large.canvas.width > 700);
+    assert(large.canvas.height > 500);
+
+    assert(compact.canvas.width > 600);
+    assert(compact.canvas.height > 400);
+    assert(compact.inspector.height > 600);
+    assert(compact.logContent.height > 0);
+    assert(compactCollapsed.canvas.height > compact.canvas.height);
+    assert(compactCollapsed.logContent.height == 0);
+}
+
+void testUiShellMapToolbarAlwaysHasDedicatedArea()
+{
+    const UiLayout::LayoutRects large =
+        UiLayout::calculateLayout(1400, 900, true);
+    const UiLayout::LayoutRects compact =
+        UiLayout::calculateLayout(1200, 820, false);
+
+    assert(large.canvasToolbar.height == 36);
+    assert(compact.canvasToolbar.height == 36);
+    assert(large.canvas.y == large.canvasToolbar.y + large.canvasToolbar.height);
+    assert(compact.canvas.y == compact.canvasToolbar.y + compact.canvasToolbar.height);
+    assert(large.canvasToolbar.width == large.canvas.width);
+    assert(compact.canvasToolbar.width == compact.canvas.width);
 }
 
 void testDuplicateDirectedEdgeRejected()
@@ -1139,6 +1373,192 @@ void testVehicleExecutionReplansRemainingOrders()
     assert(!scheduleContainsOrder(graph.getLastDeliveryRoute(), deliveredOrderId));
     assert(scheduleContainsOrder(graph.getLastDeliveryRoute(), 300));
 }
+
+void testFailedTrafficReplanRetainsPreviousRoute()
+{
+    Graph graph;
+    graph.addNode(1, "Warehouse", WAREHOUSE);
+    graph.addNode(2, "Destination", DELIVERY_POINT);
+    graph.addEdge(1, 2, 10, 1, 1);
+    graph.addEdge(2, 1, 10, 1, 1);
+    graph.setDeliveryDepartureTime(8.0);
+    graph.addOrder(100, 2, 1, 8.0, 9.0, false);
+    graph.planFullDelivery(1, ROUTE_WEIGHT_TIME);
+
+    const DeliveryRouteResult routeBefore = graph.getLastDeliveryRoute();
+    const VehicleExecutionState executionBefore = graph.getVehicleExecutionState();
+    assert(routeBefore.reachable);
+    assert(executionBefore.active);
+
+    Edge* outbound = const_cast<Edge*>(graph.findEdge(1, 2));
+    assert(outbound != nullptr);
+    outbound->time = 600.0;
+
+    const bool replanned = graph.replanFullDelivery(1, ROUTE_WEIGHT_TIME);
+    assert(!replanned);
+    assert(sameDeliveryRoute(routeBefore, graph.getLastDeliveryRoute()));
+    assert(sameVehicleExecution(executionBefore, graph.getVehicleExecutionState()));
+    assert(graph.getVehicleExecutionState().active);
+}
+
+void testDirectReplanFailureRetainsPreviousRoute()
+{
+    Graph graph;
+    graph.addNode(1, "Start", WAREHOUSE);
+    graph.addNode(2, "Destination", DELIVERY_POINT);
+    graph.addEdge(1, 2, 10, 5, 7);
+    graph.addEdge(2, 1, 10, 5, 7);
+    graph.dijkstra(1, 2, ROUTE_WEIGHT_TIME);
+
+    const DeliveryRouteResult routeBefore = graph.getLastDeliveryRoute();
+    assert(routeBefore.reachable);
+
+    Edge* outbound = const_cast<Edge*>(graph.findEdge(1, 2));
+    assert(outbound != nullptr);
+    outbound->time = -1.0;
+
+    assert(!graph.replanDirectRoute(1, 2, ROUTE_WEIGHT_TIME));
+    assert(sameDeliveryRoute(routeBefore, graph.getLastDeliveryRoute()));
+}
+
+void testUrgentOrderCanBeAddedAsPendingWithoutActiveRoute()
+{
+    Graph graph;
+    graph.addNode(1, "Warehouse", WAREHOUSE);
+    graph.addNode(2, "Destination", DELIVERY_POINT);
+
+    graph.addOrder(500, 2, 2.0, 8.0, 12.0, true);
+
+    const std::vector<Order> orders = graph.getOrdersSnapshot();
+    assert(orders.size() == 1);
+    assert(orders.front().id == 500);
+    assert(orders.front().destinationId == 2);
+    assert(orders.front().urgent);
+    assert(!graph.getVehicleExecutionState().active);
+    assert(!graph.getLastDeliveryRoute().reachable);
+}
+
+void testPendingUrgentOrderDoesNotChangeActiveRoute()
+{
+    Graph graph;
+    graph.addNode(1, "Warehouse", WAREHOUSE);
+    graph.addNode(2, "Destination A", DELIVERY_POINT);
+    graph.addNode(3, "Destination B", DELIVERY_POINT);
+    graph.addEdge(1, 2, 10, 1, 1);
+    graph.addEdge(2, 1, 10, 1, 1);
+    graph.addEdge(1, 3, 12, 1, 1);
+    graph.addEdge(3, 1, 12, 1, 1);
+    graph.addEdge(2, 3, 8, 1, 1);
+    graph.addEdge(3, 2, 8, 1, 1);
+    graph.setDeliveryDepartureTime(8.0);
+    graph.addOrder(100, 2, 1, 8, 20, false);
+    graph.planFullDelivery(1, ROUTE_WEIGHT_TIME);
+
+    const DeliveryRouteResult routeBefore = graph.getLastDeliveryRoute();
+    const VehicleExecutionState executionBefore = graph.getVehicleExecutionState();
+    const double loadBefore = graph.getVehicleCurrentLoad();
+    assert(routeBefore.reachable);
+    assert(executionBefore.active);
+
+    const bool added = graph.addPendingUrgentOrder(500, 3, 2, 8, 12);
+    assert(added);
+
+    const std::vector<Order> orders = graph.getOrdersSnapshot();
+    assert(orders.size() == 2);
+    assert(orders.back().id == 500);
+    assert(orders.back().urgent);
+    assert(!orders.back().delivered);
+    assert(sameDeliveryRoute(routeBefore, graph.getLastDeliveryRoute()));
+    assert(graph.getVehicleExecutionState().active);
+    assert(graph.getVehicleExecutionState().currentNodeId ==
+           executionBefore.currentNodeId);
+    assert(graph.getVehicleExecutionState().currentPathIndex ==
+           executionBefore.currentPathIndex);
+    assert(graph.getVehicleExecutionState().deliveredOrderCount ==
+           executionBefore.deliveredOrderCount);
+    assert(graph.getVehicleExecutionState().totalOrderCount ==
+           executionBefore.totalOrderCount);
+    assert(std::abs(loadBefore - graph.getVehicleCurrentLoad()) < 1e-9);
+}
+
+void testPresetDefaultDataCanBuildCompleteRoute()
+{
+    const std::filesystem::path path =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "data" / "logistics.txt";
+    Graph graph;
+    assert(graph.loadFromFile(path.string()));
+    assert(graph.getNodeCount() == 30);
+    assert(graph.getOrderCount() == 25);
+    int directedEdgeCount = 0;
+    for (int i = 0; i < graph.getNodeCount(); ++i)
+    {
+        const Node* node = graph.getNodeAt(i);
+        for (const Edge* edge = node->firstEdge; edge; edge = edge->next)
+            ++directedEdgeCount;
+    }
+    assert(directedEdgeCount == 108);
+
+    graph.planFullDelivery(1, ROUTE_WEIGHT_TIME);
+    assert(GuiState::isCompleteFullDeliveryRoute(graph.getLastDeliveryRoute()));
+    for (int destinationId = 6; destinationId <= 30; ++destinationId)
+    {
+        assert(std::find(graph.getLastDeliveryRoute().visitOrder.begin(),
+                         graph.getLastDeliveryRoute().visitOrder.end(),
+                         destinationId) != graph.getLastDeliveryRoute().visitOrder.end());
+    }
+
+    const std::vector<int> originalPath = graph.getLastDeliveryRoute().path;
+    const bool replanned =
+        graph.insertUrgentOrderAndReplan(9000, 21, 1, 9, 11, 1, ROUTE_WEIGHT_TIME);
+    assert(replanned);
+    assert(graph.getOrderCount() == 26);
+    assert(graph.getLastDeliveryRoute().path != originalPath);
+}
+
+void testTrafficDemoDataChangesRouteAfterReplan()
+{
+    const std::filesystem::path path =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "data" /
+        "logistics_traffic_demo.txt";
+    Graph graph;
+    assert(graph.loadFromFile(path.string()));
+    graph.planFullDelivery(1, ROUTE_WEIGHT_TIME);
+
+    const std::vector<int> originalPath = graph.getLastDeliveryRoute().path;
+    assert(GuiState::isCompleteFullDeliveryRoute(graph.getLastDeliveryRoute()));
+
+    Edge* congested = const_cast<Edge*>(graph.findEdge(3, 6));
+    assert(congested != nullptr);
+    congested->trafficStatus = TRAFFIC_CONGESTED;
+    congested->time = congested->baseTime * 2.5;
+
+    assert(graph.replanFullDelivery(1, ROUTE_WEIGHT_TIME));
+    assert(GuiState::isCompleteFullDeliveryRoute(graph.getLastDeliveryRoute()));
+    assert(graph.getLastDeliveryRoute().path != originalPath);
+}
+
+void testPresetDataSupportsMidRouteUrgentReplan()
+{
+    const std::filesystem::path path =
+        std::filesystem::path(__FILE__).parent_path().parent_path() / "data" / "logistics.txt";
+    Graph graph;
+    assert(graph.loadFromFile(path.string()));
+    graph.planFullDelivery(1, ROUTE_WEIGHT_TIME);
+    assert(GuiState::isCompleteFullDeliveryRoute(graph.getLastDeliveryRoute()));
+
+    graph.advanceDelivery();
+    assert(graph.getVehicleExecutionState().active);
+    const std::vector<int> pathBefore = graph.getLastDeliveryRoute().path;
+
+    const bool inserted =
+        graph.insertUrgentOrderAndReplan(9001, 26, 1, 8, 18, 1, ROUTE_WEIGHT_TIME);
+    assert(inserted);
+    assert(graph.getOrderCount() == 26);
+    assert(graph.getVehicleExecutionState().deliveredOrderCount == 1);
+    assert(graph.getLastDeliveryRoute().path.front() ==
+           graph.getVehicleExecutionState().currentNodeId);
+    assert(graph.getLastDeliveryRoute().path != pathBefore);
+}
 } // namespace
 
 int main()
@@ -1146,6 +1566,10 @@ int main()
     std::ostringstream quietOutput;
     std::streambuf* previousBuffer = std::cout.rdbuf(quietOutput.rdbuf());
 
+    testUiShellDefaultsKeepContextVisible();
+    testUiShellModuleTitles();
+    testUiShellLayoutAtSupportedSizes();
+    testUiShellMapToolbarAlwaysHasDedicatedArea();
     testGuiDirectQueryAllowedOnlyWhenNoDeliveryIsActive();
     testGuiAdvanceRejectsIncompleteRoute();
     testGuiAdvanceAcceptsCompleteFullRoute();
@@ -1153,6 +1577,12 @@ int main()
     testGuiUrgentInsertRequiresFullActiveContext();
     testGuiTrafficReplanStateProtection();
     testGuiFullDeliveryRouteValidation();
+    testOrderRouteStatusReflectsScheduleAndDelivery();
+    testRouteHistoryAppendsVersionsWithMetrics();
+    testRouteDifferenceClassifiesCommonRemovedAndAddedEdges();
+    testRouteDifferenceCountsRepeatedDirectedEdges();
+    testRouteDifferenceSeparatesDirectionsAndRejectsUnreachableRoutes();
+    testRemainingRouteComparisonUsesCurrentExecutionState();
     testDuplicateDirectedEdgeRejected();
     testReverseDirectedEdgeAllowed();
     testRejectedDuplicateKeepsRouteState();
@@ -1190,6 +1620,13 @@ int main()
     testHardTimeWindowAcceptsOnTimeDelivery();
     testTrafficSimulationKeepsRouteUntilReplan();
     testVehicleExecutionReplansRemainingOrders();
+    testFailedTrafficReplanRetainsPreviousRoute();
+    testDirectReplanFailureRetainsPreviousRoute();
+    testUrgentOrderCanBeAddedAsPendingWithoutActiveRoute();
+    testPendingUrgentOrderDoesNotChangeActiveRoute();
+    testPresetDefaultDataCanBuildCompleteRoute();
+    testTrafficDemoDataChangesRouteAfterReplan();
+    testPresetDataSupportsMidRouteUrgentReplan();
 
     std::cout.rdbuf(previousBuffer);
     std::cout << "graph feature tests passed" << std::endl;

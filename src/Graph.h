@@ -164,6 +164,7 @@ public:
     void displayNodes();
     void displayMatrix();
     void dijkstra(int startId, int endId, int weightType);
+    bool replanDirectRoute(int startId, int endId, int weightType);
     int simulateTrafficChange(double fraction = 0.1, double increaseRatio = 0.2);
 
     // 数据与配送业务管理
@@ -173,22 +174,21 @@ public:
     void setDeliveryDepartureTime(double departureTime);
     void addOrder(int id, int destinationId, double quantity, double earliestTime,
                   double latestTime, bool urgent);
+    bool addPendingUrgentOrder(int id, int destinationId, double quantity, double earliestTime,
+                               double latestTime);
     bool insertUrgentOrderAndReplan(int id, int destinationId, double quantity,
                                     double earliestTime, double latestTime, int warehouseId,
                                     int weightType);
     void displayOrders();
 
-    void planDelivery(int warehouseId, int weightType);
-
     // 单车辆完整配送路线：仓库出发，访问所有待配送点，最后返回仓库
     void planFullDelivery(int warehouseId, int weightType);
-    void replanFullDelivery(int warehouseId, int weightType);
+    bool replanFullDelivery(int warehouseId, int weightType);
     void advanceDelivery();
     void resetDeliveryExecution();
 
     bool checkVehicleCapacity();
 
-    void planRoundTrip(int warehouseId, int destinationId, int weightType);
 };
 
 #endif

@@ -241,15 +241,22 @@ string Graph::getVehicleExecutionSummary() const
         {
             summary << "inactive";
         }
-        return summary.str();
+    }
+    else
+    {
+        summary << "node " << vehicleExecution.currentNodeId << " | current time "
+                << formatClockTime(vehicleExecution.currentTime) << " | load "
+                << vehicleExecution.currentLoad << "/" << vehicle.capacity << " | delivered "
+                << vehicleExecution.deliveredOrderCount << "/"
+                << vehicleExecution.totalOrderCount << " orders | remaining "
+                << vehicleExecution.totalOrderCount - vehicleExecution.deliveredOrderCount
+                << " orders";
     }
 
-    summary << "node " << vehicleExecution.currentNodeId << " | current time "
-            << formatClockTime(vehicleExecution.currentTime) << " | load "
-            << vehicleExecution.currentLoad << "/" << vehicle.capacity << " | delivered "
-            << vehicleExecution.deliveredOrderCount << "/" << vehicleExecution.totalOrderCount
-            << " orders | remaining "
-            << vehicleExecution.totalOrderCount - vehicleExecution.deliveredOrderCount << " orders";
+    const int unscheduledOrderCount =
+        max(0, orderCount - vehicleExecution.totalOrderCount);
+    if (unscheduledOrderCount > 0)
+        summary << " | pending unscheduled " << unscheduledOrderCount << " orders";
     return summary.str();
 }
 
@@ -669,159 +676,56 @@ Graph::PathResult Graph::findShortestPath(int startId, int endId, int weightType
 void Graph::dijkstra(int startId, int endId, int weightType)
 {
     clearLastDeliveryRoute();
-    // 1. 检查权重类型
     if (!isValidRouteWeightType(weightType))
     {
         cout << "Invalid weight type!" << endl;
         return;
     }
 
-    // 2. 查找起点和终点在 nodes 数组中的位置
-    int start = -1;
-    int end = -1;
-
-    for (int i = 0; i < nodeCount; i++)
-    {
-        if (nodes[i]->id == startId)
-            start = i;
-
-        if (nodes[i]->id == endId)
-            end = i;
-    }
-
-    if (start == -1 || end == -1)
+    if (!getNodeById(startId) || !getNodeById(endId))
     {
         cout << "Start or end node does not exist!" << endl;
         return;
     }
 
-    // 3. 初始化辅助数组
-    const double INF = numeric_limits<double>::infinity();
-
-    double* dist = new double[nodeCount];
-    int* prev = new int[nodeCount];
-    bool* visited = new bool[nodeCount];
-
-    for (int i = 0; i < nodeCount; i++)
-    {
-        dist[i] = INF;
-        prev[i] = -1;
-        visited[i] = false;
-    }
-
-    dist[start] = 0;
-
-    // 4. Dijkstra 主循环
-    for (int step = 0; step < nodeCount; step++)
-    {
-        int u = -1;
-        double minDist = INF;
-
-        // 找到尚未确定最优距离的节点中，距离最小的一个
-        for (int i = 0; i < nodeCount; i++)
-        {
-            if (!visited[i] && dist[i] < minDist)
-            {
-                minDist = dist[i];
-                u = i;
-            }
-        }
-
-        // 剩余节点均不可达
-        if (u == -1)
-            break;
-
-        visited[u] = true;
-
-        if (u == end)
-            break;
-
-        // 遍历 u 的所有出边
-        Edge* edge = nodes[u]->firstEdge;
-
-        while (edge != nullptr)
-        {
-            int v = -1;
-
-            // 根据边的终点编号找到对应节点位置
-            for (int i = 0; i < nodeCount; i++)
-            {
-                if (nodes[i]->id == edge->to)
-                {
-                    v = i;
-                    break;
-                }
-            }
-
-            if (v != -1 && !visited[v])
-            {
-                double weight = routeWeight(edge, weightType);
-
-                if (weight < 0)
-                {
-                    cout << "Dijkstra requires non-negative weights!" << endl;
-
-                    delete[] dist;
-                    delete[] prev;
-                    delete[] visited;
-                    return;
-                }
-
-                if (dist[u] + weight < dist[v])
-                {
-                    dist[v] = dist[u] + weight;
-                    prev[v] = u;
-                }
-            }
-
-            edge = edge->next;
-        }
-    }
-
-    // 5. 检查终点是否可达
-    if (dist[end] == INF)
+    const PathResult result = findShortestPath(startId, endId, weightType);
+    if (!result.reachable)
     {
         cout << "No path exists from " << startId << " to " << endId << "." << endl;
+        return;
     }
-    else
+
+    cout << routeStrategyName(weightType) << " path: ";
+    for (size_t i = 0; i < result.path.size(); ++i)
     {
-        // 6. 根据 prev 数组恢复路径
-        int* path = new int[nodeCount];
-        int pathLength = 0;
-
-        for (int current = end; current != -1; current = prev[current])
+        cout << result.path[i];
+        if (i + 1 < result.path.size())
         {
-            path[pathLength++] = nodes[current]->id;
+            cout << " -> ";
         }
-
-        cout << routeStrategyName(weightType) << " path: ";
-
-        for (int i = pathLength - 1; i >= 0; i--)
-        {
-            cout << path[i];
-            lastDeliveryRoute.path.push_back(path[i]);
-
-            if (i > 0)
-                cout << " -> ";
-        }
-
-        cout << endl;
-        cout << "Total " << routeMetricName(weightType) << ": " << dist[end]
-             << routeMetricUnit(weightType) << endl;
-
-        lastDeliveryRoute.reachable = true;
-        lastDeliveryRoute.totalWeight = dist[end];
-        lastDeliveryRoute.totalTravelTime = calculatePathTime(lastDeliveryRoute.path) / 60.0;
-        lastDeliveryRoute.completionTime = lastDeliveryRoute.totalTravelTime;
-        lastDeliveryRoute.weightType = weightType;
-
-        delete[] path;
     }
+    cout << endl;
+    cout << "Total " << routeMetricName(weightType) << ": " << result.totalWeight
+         << routeMetricUnit(weightType) << endl;
 
-    // 7. 释放辅助数组
-    delete[] dist;
-    delete[] prev;
-    delete[] visited;
+    lastDeliveryRoute.reachable = true;
+    lastDeliveryRoute.totalWeight = result.totalWeight;
+    lastDeliveryRoute.totalTravelTime = result.totalTime / 60.0;
+    lastDeliveryRoute.completionTime = lastDeliveryRoute.totalTravelTime;
+    lastDeliveryRoute.weightType = weightType;
+    lastDeliveryRoute.path = result.path;
+}
+
+bool Graph::replanDirectRoute(int startId, int endId, int weightType)
+{
+    const DeliveryRouteResult previousRoute = lastDeliveryRoute;
+    dijkstra(startId, endId, weightType);
+    if (lastDeliveryRoute.reachable)
+        return true;
+
+    lastDeliveryRoute = previousRoute;
+    cout << "Direct route replanning failed; the previous route was retained." << endl;
+    return false;
 }
 
 int Graph::simulateTrafficChange(double fraction, double increaseRatio)
@@ -1217,6 +1121,48 @@ void Graph::addOrder(int id, int destinationId, double quantity, double earliest
     cout << "Order added successfully!" << endl;
 }
 
+bool Graph::addPendingUrgentOrder(int id, int destinationId, double quantity, double earliestTime,
+                                  double latestTime)
+{
+    if (id <= 0 || quantity <= 0 || !isfinite(quantity) || !isfinite(earliestTime) ||
+        !isfinite(latestTime) || earliestTime > latestTime)
+    {
+        cout << "Invalid urgent order information!" << endl;
+        return false;
+    }
+
+    for (int i = 0; i < orderCount; ++i)
+    {
+        if (orders[i]->id == id)
+        {
+            cout << "Order ID already exists!" << endl;
+            return false;
+        }
+    }
+
+    const Node* destination = getNodeById(destinationId);
+    if (!destination || destination->type != DELIVERY_POINT)
+    {
+        cout << "Urgent order destination must be an existing delivery point!" << endl;
+        return false;
+    }
+
+    if (orderCount >= orderCapacity)
+    {
+        cout << "Order list is full!" << endl;
+        return false;
+    }
+
+    Order* newOrder = new Order(id, destinationId, quantity, earliestTime, latestTime, true);
+    orders[orderCount++] = newOrder;
+
+    if (!vehicleExecution.active)
+        clearLastDeliveryRoute();
+
+    cout << "Urgent order added as pending; the current route was not changed." << endl;
+    return true;
+}
+
 bool Graph::isCompleteUrgentReplanValid(int startNodeId, int warehouseId, int urgentOrderId,
                                         int weightType) const
 {
@@ -1460,9 +1406,10 @@ bool Graph::insertUrgentOrderAndReplan(int id, int destinationId, double quantit
         vehicleExecution.totalOrderCount = orderCount;
 
         const int startNodeId = vehicleExecution.currentNodeId;
-        replanFullDelivery(warehouseId, weightType);
+        const bool replanned = replanFullDelivery(warehouseId, weightType);
 
-        if (!isCompleteUrgentReplanValid(startNodeId, warehouseId, id, weightType))
+        if (!replanned ||
+            !isCompleteUrgentReplanValid(startNodeId, warehouseId, id, weightType))
         {
             rollbackUrgentOrderTransaction(std::move(snapshot));
             cout << "Urgent order insertion failed; original delivery state was restored." << endl;
@@ -1509,56 +1456,6 @@ void Graph::displayOrders()
     }
 }
 
-void Graph::planDelivery(int warehouseId, int weightType)
-{
-    cout << "\n===== Delivery Planning =====" << endl;
-
-    if (!isValidRouteWeightType(weightType))
-    {
-        cout << "Invalid route strategy!" << endl;
-        return;
-    }
-
-    if (orderCount == 0)
-    {
-        cout << "No orders to deliver." << endl;
-        return;
-    }
-
-    if (!checkVehicleCapacity())
-    {
-        cout << "Delivery planning stopped due to capacity limit." << endl;
-        return;
-    }
-
-    cout << "Warehouse: " << warehouseId << endl;
-    cout << "Strategy: " << routeStrategyName(weightType) << endl;
-
-    // 第一轮：优先规划紧急订单
-    for (int i = 0; i < orderCount; i++)
-    {
-        if (orders[i]->urgent)
-        {
-            cout << "\n[URGENT] Order " << orders[i]->id << " -> Destination "
-                 << orders[i]->destinationId << endl;
-
-            dijkstra(warehouseId, orders[i]->destinationId, weightType);
-        }
-    }
-
-    // 第二轮：规划普通订单
-    for (int i = 0; i < orderCount; i++)
-    {
-        if (!orders[i]->urgent)
-        {
-            cout << "\n[Normal] Order " << orders[i]->id << " -> Destination "
-                 << orders[i]->destinationId << endl;
-
-            dijkstra(warehouseId, orders[i]->destinationId, weightType);
-        }
-    }
-}
-
 bool Graph::checkVehicleCapacity()
 {
     double totalQuantity = 0;
@@ -1583,16 +1480,6 @@ bool Graph::checkVehicleCapacity()
     return true;
 }
 
-void Graph::planRoundTrip(int warehouseId, int destinationId, int weightType)
-{
-    cout << "\n===== Round Trip Planning =====" << endl;
-
-    cout << "Outbound route:" << endl;
-    dijkstra(warehouseId, destinationId, weightType);
-
-    cout << "Return route:" << endl;
-    dijkstra(destinationId, warehouseId, weightType);
-}
 void Graph::planFullDelivery(int warehouseId, int weightType)
 {
     resetDeliveryExecution();
@@ -1622,12 +1509,12 @@ void Graph::planFullDelivery(int warehouseId, int weightType)
     cout << getVehicleExecutionSummary() << endl;
 }
 
-void Graph::replanFullDelivery(int warehouseId, int weightType)
+bool Graph::replanFullDelivery(int warehouseId, int weightType)
 {
     if (!vehicleExecution.active)
     {
         planFullDelivery(warehouseId, weightType);
-        return;
+        return lastDeliveryRoute.reachable;
     }
 
     const int startNodeId = vehicleExecution.currentNodeId;
@@ -1635,13 +1522,16 @@ void Graph::replanFullDelivery(int warehouseId, int weightType)
     cout << "\nReplanning remaining orders from node " << startNodeId << " at time "
          << formatClockTime(startTime) << "." << endl;
 
+    const DeliveryRouteResult previousRoute = lastDeliveryRoute;
     planFullDeliveryInternal(startNodeId, warehouseId, startTime, weightType);
 
     if (!lastDeliveryRoute.reachable)
     {
-        cout << "Vehicle remains at node " << startNodeId << " at time "
-             << formatClockTime(startTime) << "." << endl;
-        return;
+        lastDeliveryRoute = previousRoute;
+        cout << "Replanning failed. The previous delivery route was retained; vehicle remains at "
+                "node "
+             << startNodeId << " at time " << formatClockTime(startTime) << "." << endl;
+        return false;
     }
 
     vehicleExecution.warehouseId = warehouseId;
@@ -1658,6 +1548,7 @@ void Graph::replanFullDelivery(int warehouseId, int weightType)
     }
 
     cout << getVehicleExecutionSummary() << endl;
+    return true;
 }
 
 void Graph::planFullDeliveryInternal(int startNodeId, int warehouseId, double startTime,
@@ -1775,15 +1666,18 @@ void Graph::planFullDeliveryInternal(int startNodeId, int warehouseId, double st
     keyNodes.push_back(startNodeId);
     for (int id : destinations)
         keyNodes.push_back(id);
+    const int warehouseIndex = k + 1;
+    keyNodes.push_back(warehouseId);
 
-    vector<vector<PathResult>> paths(k + 1, vector<PathResult>(k + 1));
-    vector<vector<double>> pathTimes(k + 1, vector<double>(k + 1, 0.0));
+    const int keyNodeCount = k + 2;
+    vector<vector<PathResult>> paths(keyNodeCount, vector<PathResult>(keyNodeCount));
+    vector<vector<double>> pathTimes(keyNodeCount, vector<double>(keyNodeCount, 0.0));
 
     cout << "\nCalculating shortest paths between key nodes..." << endl;
 
-    for (int i = 0; i <= k; i++)
+    for (int i = 0; i < keyNodeCount; i++)
     {
-        for (int j = 0; j <= k; j++)
+        for (int j = 0; j < keyNodeCount; j++)
         {
             if (i == j)
             {
@@ -1810,7 +1704,7 @@ void Graph::planFullDeliveryInternal(int startNodeId, int warehouseId, double st
             return;
         }
 
-        if (!paths[i][0].reachable)
+        if (!paths[i][warehouseIndex].reachable)
         {
             cout << "No return route from delivery point " << destinations[i - 1]
                  << " to warehouse " << warehouseId << "." << endl;
@@ -1928,11 +1822,11 @@ void Graph::planFullDeliveryInternal(int startNodeId, int warehouseId, double st
             from = to;
         }
 
-        if (!paths[from][0].reachable)
+        if (!paths[from][warehouseIndex].reachable)
             return evaluation;
 
-        double returnHours = pathTimes[from][0] / MINUTES_PER_HOUR;
-        evaluation.totalWeight += paths[from][0].totalWeight;
+        double returnHours = pathTimes[from][warehouseIndex] / MINUTES_PER_HOUR;
+        evaluation.totalWeight += paths[from][warehouseIndex].totalWeight;
         evaluation.totalTravelTime += returnHours;
         currentTime += returnHours;
 
@@ -2108,11 +2002,12 @@ void Graph::planFullDeliveryInternal(int startNodeId, int warehouseId, double st
 
     const int returnStartIndex = static_cast<int>(fullPath.size());
     int finalIndex = best.visitOrder.back() + 1;
-    const vector<int>& returnSegment = paths[finalIndex][0].path;
+    const vector<int>& returnSegment = paths[finalIndex][warehouseIndex].path;
     fullPath.insert(fullPath.end(), returnSegment.begin() + 1, returnSegment.end());
 
-    const double returnWeight = paths[finalIndex][0].totalWeight;
-    const double returnTravelHours = paths[finalIndex][0].totalTime / MINUTES_PER_HOUR;
+    const double returnWeight = paths[finalIndex][warehouseIndex].totalWeight;
+    const double returnTravelHours =
+        paths[finalIndex][warehouseIndex].totalTime / MINUTES_PER_HOUR;
     const double outboundWeight = best.evaluation.totalWeight - returnWeight;
     const double outboundTravelHours = best.evaluation.totalTravelTime - returnTravelHours;
 
